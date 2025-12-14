@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Ultimate Battle Simulator</title>
+<style>
+body{margin:0;background:#020617;color:#e5e7eb;font-family:Arial}
+#ui{padding:10px;background:#020617;display:flex;gap:10px;align-items:center}
+select,button{padding:6px 10px;border-radius:6px;border:0;font-weight:700;cursor:pointer}
+canvas{display:block;margin:auto;background:#020617}
+</style>
+</head>
+<body>
+
+<div id="ui">
+  무기
+  <select id="weapon">
+    <option value="rifle">소총</option>
+    <option value="machine">자동기관총</option>
+    <option value="grenade">수류탄</option>
+  </select>
+  <button id="start">전투 시작</button>
+  <button id="nuke">☢ 핵무기</button>
+  <span id="info"></span>
+</div>
+
+<canvas id="c" width="1200" height="520"></canvas>
+
+<script>
+const c=document.getElementById('c'),ctx=c.getContext('2d');
+const weaponSel=document.getElementById('weapon');
+const info=document.getElementById('info');
+
+let units=[],bullets=[],particles=[],running=false;
+let nukeReady=true;
+
+/* ===== DATA (게임용 수치, 현실 아님) ===== */
+const WEAPONS={
+  rifle:{rate:35,range:220,spd:6,atk:14},
+  machine:{rate:8,range:240,spd:7,atk:9},
+  grenade:{rate:160,range:180,spd:4,atk:60,explode:true}
+};
+
+class Unit{
+  constructor(team,x){
+    this.team=team;
+    this.x=x;
+    this.y=260+Math.random()*200-100;
+    this.hp=120;
+    this.cool=0;
+  }
+}
+class Bullet{
+  constructor(x,y,vx,vy,atk,team,explode=false){
+    this.x=x;this.y=y;this.vx=vx;this.vy=vy;
+    this.atk=atk;this.team=team;
+    this.explode=explode;
+    this.life=120;
+  }
+}
+class Particle{
+  constructor(x,y,vx,vy,life,color){
+    this.x=x;this.y=y;this.vx=vx;this.vy=vy;
+    this.life=life;this.color=color;
+  }
+}
+
+/* ===== HELPERS ===== */
+function nearestEnemy(u){
+  let best=null,d=1e9;
+  for(const v of units){
+    if(v.team!==u.team && v.hp>0){
+      const dd=(u.x-v.x)**2+(u.y-v.y)**2;
+      if(dd<d){d=dd;best=v;}
+    }
+  }
+  return best;
+}
+function explosion(x,y,power){
+  for(let i=0;i<120;i++){
+    particles.push(new Particle(
+      x,y,(Math.random()-0.5)*7,(Math.random()-0.5)*7,
+      50,['#f97316','#fb7185','#fde047'][Math.floor(Math.random()*3)]
+    ));
+  }
+  for(const u of units){
+    const d=Math.hypot(u.x-x,u.y-y);
+    if(d<power) u.hp-=power*(1-d/power);
+  }
+}
+
+/* ===== DRAW ===== */
+function drawHuman(u){
+  ctx.save();
+  ctx.translate(u.x,u.y);
+  ctx.fillStyle=u.team==='player'?'#22c55e':'#ef4444';
+  ctx.fillRect(-4,-12,8,14);
+  ctx.beginPath();ctx.arc(0,-16,5,0,Math.PI*2);
+  ctx.fillStyle='#fde68a';ctx.fill();
+  ctx.strokeStyle='#aaa';
+  ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(16,-8);ctx.stroke();
+  ctx.restore();
+}
+
+/* ===== LOOP ===== */
+function loop(){
+  if(!running) return;
+  ctx.clearRect(0,0,c.width,c.height);
+
+  for(const u of units){
+    if(u.hp<=0) continue;
+    const w=WEAPONS[u.team==='player'?weaponSel.value:'rifle'];
+    const t=nearestEnemy(u);
+    if(!t) continue;
+
+    const dx=t.x-u.x, dy=t.y-u.y;
+    const dist=Math.hypot(dx,dy);
+
+    if(dist>w.range){
+      u.x+=dx/dist*0.4;
+      u.y+=dy/dist*0.4;
+    }else if(u.cool<=0){
+      bullets.push(new Bullet(
+        u.x,u.y,
+        dx/dist*w.spd,dy/dist*w.spd,
+        w.atk,u.team,w.explode
+      ));
+      u.cool=w.rate;
+    }
+    u.cool--;
+  }
+
+  for(const b of bullets){
+    b.x+=b.vx; b.y+=b.vy; b.life--;
+    ctx.fillStyle=b.explode?'#fb7185':'#fde047';
+    ctx.fillRect(b.x,b.y,4,2);
+    for(const u of units){
+      if(u.team!==b.team && u.hp>0){
+        if(Math.hypot(u.x-b.x,u.y-b.y)<6){
+          b.explode?explosion(b.x,b.y,60):u.hp-=b.atk;
+          b.life=0;
+        }
+      }
+    }
+  }
+  bullets=bullets.filter(b=>b.life>0);
+
+  for(const p of particles){
+    p.x+=p.vx; p.y+=p.vy; p.life--;
+    ctx.fillStyle=p.color;
+    ctx.fillRect(p.x,p.y,3,3);
+  }
+  particles=particles.filter(p=>p.life>0);
+
+  for(const u of units) if(u.hp>0) drawHuman(u);
+  units=units.filter(u=>u.hp>0);
+
+  info.textContent=`YOU ${units.filter(u=>u.team==='player').length}
+   vs ENEMY ${units.filter(u=>u.team==='ai').length}
+   ☢ ${nukeReady?'READY':'COOLDOWN'}`;
+
+  requestAnimationFrame(loop);
+}
+
+/* ===== CONTROLS ===== */
+document.getElementById('start').onclick=()=>{
+  units=[];bullets=[];particles=[];
+  for(let i=0;i<10;i++) units.push(new Unit('player',100));
+  for(let i=0;i<50;i++) units.push(new Unit('ai',c.width-120));
+  running=true; loop();
+};
+
+document.getElementById('nuke').onclick=()=>{
+  if(!nukeReady) return;
+  nukeReady=false;
+  explosion(c.width/2,260,400);
+  for(const u of units) if(u.team==='ai') u.hp=0;
+  setTimeout(()=>nukeReady=true,15000);
+};
+</script>
+</body>
+</html>
